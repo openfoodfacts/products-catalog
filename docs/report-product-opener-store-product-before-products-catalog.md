@@ -167,7 +167,7 @@ There are cases where `store_product` is called in non-standard ways:
 
   - this is hackish as it is.
     Products Catalog will provide an API to update a product without creating a new revision (there might be some conditions).
-    Here we update the export status of the object (why not a new revision ?)
+    Here we update the export status of the object.
 
 - [`Products::replace_user_id_in_product:2297-2313`](https://github.com/openfoodfacts/openfoodfacts-server/blob/a4b52231eb6c221c7c5fa279e3232b5c233fd7f2/lib/ProductOpener/Products.pm#L2297-L2313)
   rewrites *every* revision file,
@@ -264,7 +264,7 @@ and it always returns a schema-converted object.
 #### What changes for `retrieve_product` with Products Catalog
 
 1. **Compute path**: not needed, the API only needs the code or id
-2. **Chose object**: not needed, the API only needs the code or id
+2. **Chose object**: not really needed, the API only needs the code or id and revision
 3. **Load**: this should be the API call to Product Catalog
    * errors handling must be included
 4. **Deleted gate**: the result returned by Product Catalog
@@ -292,7 +292,8 @@ There are cases where `store_product` is called in non-standard ways:
   bypassing `retrieve_product` *because it is reading another server's export directory*.
   This skips schema conversion and `server` tagging — intentional but fragile.
 
-  * We have to change that so the pro platform should read the public Products Catalog
+  * We could change that so the pro platform should read the public Products Catalog,
+    but as it is seldom used, Stephane advocates to just mark this script as obsolete.
 
 - **`Products.pm:2485`** — `retrieve_product($product_id, 1, $rev)` inside `compute_product_history_and_completeness`: re-reads every revision file during a save, so the file layout is hit heavily on writes.
 
@@ -419,3 +420,14 @@ As already mentions, we have the `scans.json` and `images.json` files in product
 
 * We should be able to assign a new code to a product without a barcode
   avoiding conflict (a counter seems a good idea)
+
+* After some time,
+  we could had a verification in products opener
+  `store`, `retrieve`, `store_object` and `retrieve_object`,
+  in order to fail (die) if we try to store / read in the historical `products` folder.
+
+* Also (not strictly related to this analysis),
+  We will need to support a "bulk" flag on operations
+  because we want to introduce a new `product_updates:bulk` event type,
+  so that robotoff / off-query / search-a-licious, etc,
+  can better handle events.
