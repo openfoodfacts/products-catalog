@@ -7,7 +7,7 @@ that will replace the current product storage mechanisms in Product Opener.
 is a monolithic Perl application
 that stores product data in a combination of disk files.
 
-This is the situation before Products Catalog is implemented (at commit [a4b52231](https://github.com/openfoodfacts/openfoodfacts-server/tree/a4b52231eb6c221c7c5fa279e3232b5c233fd7f2/).
+This is the situation before Products Catalog is implemented (at commit [a4b52231](https://github.com/openfoodfacts/openfoodfacts-server/tree/a4b52231eb6c221c7c5fa279e3232b5c233fd7f2/)).
 This helps understand the perimeter Products Catalog will need to handle.
 
 ## Product storage
@@ -16,7 +16,7 @@ This helps understand the perimeter Products Catalog will need to handle.
 
 Normally product storage should go through `store_product` sub.
 
-Here is how it currently work and should be adapted.
+Here is how it currently works and should be adapted.
 
 #### How `store_product` currently works
 
@@ -94,7 +94,7 @@ The points still partially handled by Product Opener in a different way
   but it may be a bit different.
 * **Barcode change (4)**
   it's Product Opener that handles the images directory change.
-  MogoDB deletion must be provided by Products Catalog
+  MongoDB deletion must be provided by Products Catalog
 * **Revision (5)** is set by Product Opener, but:
   * Products Catalog must ensure revision consistency.
   * it should be computed from the old revision + 1 (now safe thanks to Products Catalog)
@@ -249,7 +249,7 @@ Read path (filesystem only — never MongoDB):
 
 1. **Compute path**: `product_path_from_id($product_id)`
    ([`Products.pm:846`](https://github.com/openfoodfacts/openfoodfacts-server/blob/a4b52231eb6c221c7c5fa279e3232b5c233fd7f2/lib/ProductOpener/Products.pm#L846)) — on the pro platform splits `owner/code` and splits the code into sub-dirs (`split_code`), else just `split_code($product_id)`.
-2. **Chose object**: `$rev` given → `PRODUCTS/$path/$rev`; else `PRODUCTS/$path/product` (the symlink to the current revision). `$rev` must be `^\d+$`, otherwise returns `undef` silently.
+2. **Choose object**: `$rev` given → `PRODUCTS/$path/$rev`; else `PRODUCTS/$path/product` (the symlink to the current revision). `$rev` must be `^\d+$`, otherwise returns `undef` silently.
 3. **Load**: `retrieve_object($full_product_path)` ([`Store.pm:467`](https://github.com/openfoodfacts/openfoodfacts-server/blob/a4b52231eb6c221c7c5fa279e3232b5c233fd7f2/lib/ProductOpener/Store.pm#L467)) — prefers `.sto` if present (legacy master), else `.json`; follows symlinks; `carp`s and returns undef on a malformed JSON read.
 4. **Deleted gate**: if `deleted` and not `$include_deleted` → returns `undef` (logs debug). Note: check is truthy (`"on"`/any value), not `eq 'on'`.
 5. **Server tagging**: if `server_for_product_type($product_ref->{product_type})` differs from the current server, injects `$product_ref->{server}` (so a later `store_product` writes to the right flavour / Mongo DB); otherwise deletes a stale `server` field.
@@ -264,7 +264,7 @@ and it always returns a schema-converted object.
 #### What changes for `retrieve_product` with Products Catalog
 
 1. **Compute path**: not needed, the API only needs the code or id
-2. **Chose object**: not really needed, the API only needs the code or id and revision
+2. **Choose object**: not really needed, the API only needs the code or id and revision
 3. **Load**: this should be the API call to Product Catalog
    * errors handling must be included
 4. **Deleted gate**: the result returned by Product Catalog
@@ -293,7 +293,7 @@ There are cases where `store_product` is called in non-standard ways:
   This skips schema conversion and `server` tagging — intentional but fragile.
 
   * We could change that so the pro platform should read the public Products Catalog,
-    but as it is seldom used, Stephane advocates to just mark this script as obsolete.
+    but as it is seldom used, Stéphane advocates to just mark this script as obsolete.
 
 - **`Products.pm:2485`** — `retrieve_product($product_id, 1, $rev)` inside `compute_product_history_and_completeness`: re-reads every revision file during a save, so the file layout is hit heavily on writes.
 
@@ -393,7 +393,7 @@ As already mentions, we have the `scans.json` and `images.json` files in product
   * `Stats.pm` stores categories stats per country in `categories_stats` folder
   * `scripts/scanbot.pl` stores a global `all_products_scans.sto` file
 
-* `Redis.pm` us a sto file to persist the stream id.
+* `Redis.pm` use a sto file to persist the stream id.
 
   This could be simply stored in Redis.
 
