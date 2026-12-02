@@ -1,0 +1,6 @@
+services:
+  products-catalog:
+    image: python:3.14-slim
+    command: ["sleep", "infinity"]
+    volumes:
+      - ${PRODUCTS_DIR:-./data/products}:/mnt/products
