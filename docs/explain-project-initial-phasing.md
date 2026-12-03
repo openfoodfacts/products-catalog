@@ -30,7 +30,7 @@ But the data storage itself will not change immediately,
 it will still be a file based data storage, but served by Products Catalog.
 
 Products Catalog will then handle the progressive migration of products data
-to MariaDB,
+to PostgreSQL,
 keeping the same API seen from Product Opener.
 
 ## Phase A - keeping file storage but switching to the new service
@@ -116,9 +116,9 @@ like Open Pet Food Facts, Open Products Facts and Open Beauty Facts.
 
 ## Phase B - migration to the Database
 
-The next step will introduce the MariaDB backend for storing product data.
+The next step will introduce the PostgreSQL backend for storing product data.
 
-### Phase B.1 - migrating the data to MariaDB
+### Phase B.1 - migrating the data to PostgreSQL
 
 During this phase, the Products Catalog service, still works with JSON file,
 but new revisions are also written in the database.
@@ -132,22 +132,22 @@ if previous revisions are not yet written to the database)
 At the end of Phase B.1, the database is a mirror of JSON files,
 constantly updating.
 
-The end of phase B.1 is also a time to verify writes performance in MariaDB
+The end of phase B.1 is also a time to verify writes performance in PostgreSQL
 are at the expected level.
 
 ### Phase B.2 - adding replication
 
 While keeping the same behaviour for Products Catalog as in phase B.1,
 as the database is now complete,
-it's the right time to deploy replications of the MariaDB database.
+it's the right time to deploy replications of the PostgreSQL database.
 
 It enables verifying everything works well,
 measuring the latency before update
 and verifying how well it can support parallel requests (using tests scripts)
 
-### Phase B.3 - using MariaDB but keeping storage synced
+### Phase B.3 - using PostgreSQL but keeping storage synced
 
-In phase B.3, the MariaDB writes become primary candidates,
+In phase B.3, the PostgreSQL writes become primary candidates,
 and, more important, products read happens on the database.
 
 we keep JSON files in sync, but we do it in an async mode,

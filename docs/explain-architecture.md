@@ -58,13 +58,14 @@ and provide transaction contexts.
 Database schema upgrades are explicit Python migrations,
 recorded in a migration table named `db_migrations`
 
-### MariaDB Backend
+### PostgreSQL Backend
 
-The [MariaDB](https://mariadb.com/docs) backend is a multi-replicated MariaDB instance.
+The [PostgreSQL](https://www.postgresql.org/) backend
+is a multi-replicated PostgreSQL instance.
 
-The replication is monitored and setup thanks to [RepManager](https://docs.signal18.io/) from Signal18.
+The replication is monitored and setup thanks
+to [RepManager](https://docs.signal18.io/) from Signal18.
 
-The data in the MariaDB backend really stores JSON
 plus a minimal set of metadata.
 
 JSON is used because of historical reason.
@@ -78,6 +79,9 @@ Product Opener only is in charge of product schema versioning and migrations
 
 This way the Products Catalog is quite agnostic about the data it stores,
 concentrating its logic on retrieval, revisions and schema versioning.
+
+Hopefully JSON is very well supported by PostgreSQL,
+with very good compression, capacity to be indexed and used in queries.
 
 Read [Explanation of SQL database schema](./explain-sql-schema.md)
 for more information.
@@ -95,7 +99,7 @@ Products catalog use it to emit events when products change (addition / edition 
 see [scope / quality of service](./explain-scope.md#quality-of-service)
 
 Practically handling QoS for read / iterate operations
-means being able to query a different MariaDB replica,
+means being able to query a different PostgreSQL replica,
 according to an input parameter,
 leading to a higher or lower expected latency.
 This can enable faster retrieval for certain applications
@@ -126,7 +130,7 @@ with a simple use case of a user viewing then updating a product on the web.
 1. the User 🧑🏽‍💻 goes to the product page with its browser
 2. Product Opener 🥫 processes the request
 3. Product Opener 🥫 ask the **Product Catalog** 🗃️ for product information
-4. the **Product Catalog** 🗃️ retrieves data from **MariaDB 🦭**
+4. the **Product Catalog** 🗃️ retrieves data from **PostgreSQL 🐘**
 5. the **Product Catalog** 🗃️ sends back data to Product Opener 🥫
 6. Product Opener 🥫 sends back processed product information to the User 🧑🏽‍💻
 7. The User 🧑🏽‍💻 edits the product information and sends data to Product Opener 🥫
@@ -134,7 +138,7 @@ with a simple use case of a user viewing then updating a product on the web.
    processes the data, updates the product accordingly
    and sends the data to **Product Catalog** 🗃️ with a new revision version
 9. the **Product Catalog** 🗃️ checks the information
-   and stores the data in **MariaDB 🦭**
+   and stores the data in **PostgreSQL 🐘**
 10. the **Product Catalog** 🗃️ sends an event to the Redis Stream 🗞️
 11. the **Product Catalog** 🗃️ acknowledges the update to Product Opener 🥫
 12. Product Opener 🥫 redirects the User 🧑🏽‍💻 to the product page (returning to step 1)
@@ -155,7 +159,7 @@ sequenceDiagram
     actor User as User 🧑🏽‍💻
     participant PO as Product Opener 🥫
     participant PC as Product Catalog 🗃️
-    participant DB as MariaDB 🦭
+    participant DB as PostgreSQL 🐘
     participant Stream as Redis Stream 🗞️
     participant Cons as Robotoff / Query / Search-a-licious
 
@@ -212,7 +216,7 @@ with the catalog after a gap or restart.
 flowchart LR
     PO["Product Opener 🥫"]
     PC["Product Catalog 🗃️"]
-    DB[("MariaDB 🦭<br/>product revisions")]
+    DB[("PostgreSQL 🐘<br/>product revisions")]
     Stream[["Redis Stream 🗞️<br/>product change events"]]
     Consumers["Robotoff 🤖<br/>Search-a-licious 🔍"]
     Own[("consumer index / database")]
