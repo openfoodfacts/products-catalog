@@ -30,9 +30,10 @@ See [the decision record on latest revision storage](./decisions/latest-revision
 
 `product` and `product_revision` contains following fields:
 
+* `catalog_product_id` - is a product numeric id in the catalog (one by product) (integer)
 * `code` - is product code (varchar)
 * `product_type` - is the product type (at this revision) mapped to a smallint
-* `rev` - is the revision number (int)
+* `rev` - is the revision number (integer)
 * `lifecycle` - state of the product at this revision
   * it is either "deleted", "active" or "obsolete" represented by a smallint (0, 1, 2)
 * `last_modified_t` - the date the revision was created
@@ -49,15 +50,15 @@ See [the decision record on latest revision storage](./decisions/latest-revision
   In `product` table `rev_archived_t`
   is always the same and it is the maximum date that can be set.
 
-
-
-In `product`, the natural key is `code`.
-In `product_revision`, the natural key of this table is `(code, rev)`.
+In `product`, `catalog_product_id` is the primary key (natural key is `code` but we prefer an efficient integer key).
+In `product_revision`, the key of this table is `(catalog_product_id, rev)`.
+(natural key would be `(code, rev)`)
 
 `lifecycle` defaults to 1,
 so that if it's accidentally forgotten it does not result in a silent deletion.
 
 <a id="schema-version"></a>
+
 `data` and `changes` schemas are under the control of Product Opener,
 but `data_schema_version` (in `product` and `product_revision`)
 and `changes_schema_version` (in `change`) help have an indication
@@ -73,25 +74,32 @@ It also helps querying  run a query like "get me all products that were active o
 
 `change` contains the changes associated with each product revision:
 
+* `catalog_product_id` - is product id (integer)
 * `code` - is product code (varchar)
 * `rev` - is the revision number (int)
 * `changes` - is a JSON containing data about the change (jsonb)
 * `changes_schema_version` - is the schema version number for changes
   (see [the explanation above for `data_schema_version`](#schema-version))
 
-The natural key of this table is `(code, rev)`.
+The primary key of the table is `(catalog_product_id, rev)`
+(natural key of this table is `(code, rev)`).
 There is no current/history split for changes:
 `change` stores one row per product revision,
 including the latest revision.
 
-### Indexes
+### Indexes (and keys)
 
 We will start with minimal useful indexes:
 
 On `product` and `product_revision`:
-  * `code`
+  * `catalog_product_id`
     * note: on `product` it's the (primary key)
     * on `product_revision` it helps fetch all revisions for a single product
+  * `(catalog_product_id, code)`
+    * on `product` unique, it is the parent key of the composite foreign keys
+      (see [Enforcing the id/code association](#enforcing-the-idcode-association))
+  * `code`
+    * on `product` it must be unique
   * `last_modified_t`
   * `last_updated_t`
 
@@ -100,13 +108,31 @@ on `product`:
     * to iterate products filtering by product_type and lifecycle
 
 on `product_revision`:
-  * `(code,rev)` (primary key)
+  * `(catalog_product_id,rev)` (primary key)
+  * `(code,rev)` unique
+  * `(catalog_product_id, code)` foreign key to `product`
+    (see [Enforcing the id/code association](#enforcing-the-idcode-association))
 
 on `change`:
-  * `(code,rev)` (primary key)
+  * `(catalog_product_id,rev)` (primary key)
+  * `(code, rev)` unique
+  * `(catalog_product_id, code)` foreign key to `product`
+    (see [Enforcing the id/code association](#enforcing-the-idcode-association))
 
 After running performances tests, and developing the API,
 we might add more indexes if needed.
+
+### `catalog_product_id`
+
+The product `catalog_product_id` is owned by Products Catalog.
+
+Product Opener needs not handle it,
+it will receive it, but may or may not use it.
+
+An eventual `catalog_product_id` given at write time should be ignored.
+
+Also the `product_id`, `code` association should stay stable over time.
+(see [Product code change](#product-code-change))
 
 ## Operations
 
@@ -116,15 +142,16 @@ Some guidelines for operations on the database.
 
 If it's a new product it just lands in `product`,
 and its changes are added to the `change` table,
-keyed by `(code, rev)`.
+keyed by `(catalog_product_id, rev)`.
 
 If it's a revision of an existing product (be it deleted or obsolete),
 it must:
+* get the `catalog_product_id` associated with the `code`
 * copy last revision data to the `product_revision` table
   (its changes are already in the `change` table)
-* update the `product` row for this `code` with the new values
+* update the `product` row for this `catalog_product_id` with the new values
 * add the changes for this revision to the `change` table,
-  keyed by `(code, rev)`
+  keyed by `(catalog_product_id, rev)`
 
 
 ### Deleting a product
@@ -184,6 +211,21 @@ see [Transaction isolation section below](#transaction-isolation)
 Beware that a product, `product_type` might change between revisions.
 Your query must cope with it.
 
+### Product code change
+
+It sometimes happens that a product is requalified to another barcode.
+
+In this case, It is **not** an in-place `UPDATE` of the code.
+It is has if:
+* the product corresponding to old code is marked removed
+* a new revision
+  on the product corresponding to the new code is created,
+  replacing what was eventually there before with this product data
+
+The change log of both revision change should contain an indication that this is a code change.
+This also means that the product `catalog_product_id` changes with the `code`.
+
+
 ## Invariants and consistency
 
 ### data_hash idempotency
@@ -204,12 +246,45 @@ It must ensure that
   keep it but remove problematic data).
 * latest revision is in `product`
 
-A way to check that is to have:
-`product.rev = 1 + COALESCE(MAX(product_revision.rev), 0) … WHERE product_revision.code = product.code`
+Also it must ensure that `catalog_product_id`, `code`
+is always the same.
+This is enforced by the database, see [Enforcing the id/code association](#enforcing-the-idcode-association).
 
 The best way to do that, though, is to use a transaction,
 immediately lock the row for update (`SELECT … FOR UPDATE`),
 and add one to current revision.
+
+### Enforcing the id/code association
+
+We want to guarantee the invariant
+that a `catalog_product_id` is bound to
+one and only one `code`, in the database itself
+(for robustness reason).
+
+we use a **composite foreign key**:
+instead of referencing `catalog_product_id` alone,
+referencing the pair `(catalog_product_id, code)`.
+For that, the pair must be unique somewhere to be referenced.
+
+`product` is the natural parent: `catalog_product_id` is its primary key, so `(catalog_product_id, code)` is unique by construction.
+
+Notes:
+* The foreign key is `ON UPDATE NO ACTION` (the default),
+  so a direct `UPDATE` of `product.code` (or of a child `code`)
+  that would break the association is rejected.
+  A code change also means a `product_catalog_id` change
+  (see [Product code change](#product-code-change))
+* The children's existing primary keys
+  (`(catalog_product_id, rev)`) are unchanged;
+  the foreign key adds an index on
+  `(catalog_product_id, code)` on both children,
+  which is cheap and small (`code` is short).
+* Under a composite key,
+  the child rows cannot exist before the parent `product` row;
+  the write path inserts `product` first anyway.
+* This prevents an existing id from **gaining** a different code
+  (in `product` or in the children)
+  and reciprocally (because of unique index on `code`)
 
 ### Time consistency
 
@@ -347,7 +422,7 @@ But beware of the drawbacks:
 Partial replication could be tested
 during a reasonable amount of time (say 1 month)
 while measuring the drift at regular intervals
-(comparing id and rev could be enough).
+(comparing catalog_product_id and rev could be enough).
 Based on that it could be decided to use it
 for fast read of current product version.
 
