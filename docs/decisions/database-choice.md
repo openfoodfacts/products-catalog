@@ -29,7 +29,7 @@ So we can choose PostgreSQL or MariaDB.
 - [MariaDB](https://mariadb.com/)
 - [PostgreSQL](https://www.postgresql.org/)
 
-Both option equally covers the minimum features to support Products Catalog requirements.
+Both options equally cover the minimum features to support Products Catalog requirements.
 
 ## Decision Outcome
 
