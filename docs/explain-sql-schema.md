@@ -1,8 +1,8 @@
 # Explanation of SQL database schema
 
-## MariaDB
+## PostgreSQL
 
-We use MariaDB with **InnoDB** storage engine.
+We use PostgreSQL, see [database choice decision record](./decisions/database-choice.md).
 
 ## Product tables
 
@@ -32,16 +32,16 @@ we only have current version in `product`
 `product` and `product_revision` contains following fields:
 
 * `code` - is product code (varchar)
-* `product_type` - is the product type (at this revision) mapped to a tinyint
+* `product_type` - is the product type (at this revision) mapped to a smallint
 * `rev` - is the revision number (int)
 * `lifecycle` - state of the product at this revision
-  * it is either "deleted", "active" or "obsolete" represented by a TINYINT (0, 1, 2)
+  * it is either "deleted", "active" or "obsolete" represented by a smallint (0, 1, 2)
 * `last_modified_t` - the date the revision was created
    (corresponding to `last_modified_t` in the product data)
 * `last_updated_t` - the date of update,
    corresponding to `last_updated_t` in the product data
   (different from `last_modified_t` in case of in-place update)
-* `data` - is the product data as JSON (LONGTEXT + JSON_VALID check)
+* `data` - is the product data as JSON (jsonb)
 * `data_schema_version` - is the schema version number for data.
   It's important to know what to expect,
   (and to eventually conduct in place migrations, see [Migrating schemas](#migrating-schemas))
@@ -76,7 +76,7 @@ It also helps querying  run a query like "get me all products that were active o
 
 * `code` - is product code (varchar)
 * `rev` - is the revision number (int)
-* `changes` - is a JSON containing data about the change (LONGTEXT + JSON_VALID check)
+* `changes` - is a JSON containing data about the change (jsonb)
 * `changes_schema_version` - is the schema version number for changes
   (see [the explanation above for `data_schema_version`](#schema-version))
 
@@ -108,13 +108,6 @@ on `change`:
 
 After running performances tests, and developing the API,
 we might add more indexes if needed.
-
-### Other settings
-
-In `product` and `product_revision`
-the `data` field must be compressed.
-It's a one time write, many read,
-and this will save disk space and memory footprint.
 
 ## Operations
 
@@ -162,12 +155,30 @@ Also it should not touch the `changes` field in the `change` table.
 
 ### Find a product revision / iterate on revisions
 
-Beware of using `UNION ALL` or a transaction
-when searching for product revisions
-that might either be in `product` or `product_revision`
-to ensure consistency of results
-([keep a consistent MVCC snapshot](https://mariadb.com/docs/server/ha-and-performance/standard-replication/enhancements-for-start-transaction-with-consistent-snapshot#the-innodb-read-view),
-avoid race condition with an update).
+A product revision may be either the current one in `product`
+or an archived one in `product_revision`.
+Because a revision is moved between the two tables atomically
+(see [Inserting a product revision](#inserting-a-product-revision)),
+a lookup that needs to consider both tables must read them in the same snapshot,
+otherwise a revision can be seen twice (still in `product`, already copied to `product_revision`)
+or missed (removed from `product`, copy not yet visible).
+
+Under `READ COMMITTED`, PostgreSQL's default,
+a single statement always uses a single snapshot.
+So if the lookup is expressed as one statement
+(`SELECT … FROM product WHERE … UNION ALL SELECT … FROM product_revision WHERE …`),
+it is already consistent and needs no special handling.
+
+Any operation that issues more than one statement
+(a count followed by a fetch, a lookup completed by a second query on `change`,
+several pages, or a retry after a conflict)
+needs the whole transaction to share one snapshot:
+
+```sql
+SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+```
+
+see [Transaction isolation section below](#transaction-isolation)
 
 ### Fetching a product revision history
 
@@ -198,7 +209,7 @@ A way to check that is to have:
 `product.rev = 1 + COALESCE(MAX(product_revision.rev), 0) … WHERE product_revision.code = product.code`
 
 The best way to do that, though, is to use a transaction,
-immediately lock the row for update,
+immediately lock the row for update (`SELECT … FOR UPDATE`),
 and add one to current revision.
 
 ### Time consistency
@@ -208,7 +219,7 @@ the schema definition of the database and query design
 might help handle this smoothly.
 
 `last_modified_t`, `last_updated_t` and `rev_archived_t` must come from the database clock
-(eg `NOW(4)` in the insert statement)
+(eg `NOW() / CURRENT_TIMESTAMP` in the insert statement)
 
 ### Tables are not redundant
 
@@ -243,108 +254,105 @@ but is kept agnostic of it (for now).
 
 ## Table partitioning
 
-The main benefits in partitioning with MariaDB (see [partitioning overview](https://mariadb.com/docs/server/server-usage/partitioning-tables/partitioning-overview))
-(which is quite different from PostgresSQL in this point of view)
-would be:
-1. optimizing queries on subsets
-2. distributing over multiple storage
-3. smarter backups
-
-(Also it could be for easy removal of historical data, but it's irrelevant here as we never really remove data)
-
-The point 1 is not that relevant because our table as few indexed fields.
-So choosing good index should be enough.
-
-The distribution over multiple storage could be of use for `product_revision`,
-but it really depends on usage and options.
-
-* cons:
-  * at the moment we expect a db size < 2T,
-    which is bearable for a reasonable SSD size
-  * the `product` table can already be assigned to a different storage
-    that `product_revision`
-  * the partitioning key is not evident:
-    * if we partition on: `last_modified_t` which seems a natural choice
-      * if people needs historical view of current products,
-        `last_modified_t < SOME_POINT_IN_TIME` can leverage partitioning
-        but we still have to check
-        all partitions with `last_modified_t` before this point in time,
-        because some products might have
-        their last version created a long time ago.
-        So for recent dates, optimization is really marginal.
-      * if we want old partition to be frozen,
-        we need to duplicate current product revision in `product_revision`
-        (which might be reasonable though, see above)
-    * `product_type` could also be a discriminant, but currently it would be marginal,
-      as 90% is product_type food. Also `product_type` can change for a product.
-    * hashing on `code` could also be a way to partition,
-      * same products revisions would
-      * the drawback is that partitions all grows over time (less predictable behaviour)
-  * Partitioning impose several limitations in MariaDB see [Partitioning Limitations](https://mariadb.com/docs/server/server-usage/partitioning-tables/partitioning-limitations)
-    The most important to consider here:
-
-    * > All columns used in the partitioning expression for a partitioned table must be part of every unique key that the table may have
-
-      If we don't plan to use `code` or `rev` to partition,
-      this adds a new column to the table key.
-      It does not prevent from having a `UNIQUE` constraint on `code` and `rev`
-
-    * > A partitioned table cannot contain, or be referenced by, foreign keys.
-
-      As we have no foreign key at this point,
-      it does not seems to have a big impact
-
-* pros:
-  * if at some point we want to partition `product_revision`
-    (because it's too big to fit a single disk) it is a very expensive operation,
-    (maybe several days of read only operations)
-    because it's equivalent to a full table rewrite.
-    So doing it in anticipation seems a fair choice.
-  * we have a `rev_archived_t` field
-    (the date at which the revision was no more the last)
-    we can partition on that.
-    * In this case, we don't need to duplicate current `product` revision
-      in `product_revision`
-    * if people needs historical view of current products,
-      they need to get lines for `product` where `last_modified_t < SOME_POINT_IN_TIME`
-      and lines for `product_revision`
-      where `achived_at > SOME_POINT_IN_TIME`
-      (and `last_modified_t ⩽  SOME_POINT_IN_TIME`)
-      which can leverage partitioning,
-      with better performances when `SOME_POINT_IN_TIME` is more recent.
-    * We can place tables partitions with older partitions on HDD
-      and newer partitions on SSD
-    * partitioning this way enables inserts to go into the newest partition,
-      giving a more sequential insert at the right edge instead of random page
-
-**FIXME:** decide what to do
-  (Alex: I really lean toward partitioning on `archived_at` by ~year since 2018)
+We will not partition at start.
+See [Decision on partitioning of the product revisions table](./decisions/product-revisions-table-partitioning.md)
 
 ## Some database considerations
 
-### InnoDB Engine
+### Transaction isolation
 
-MyIsam is not ACID, Aria is not yet ACID.
-RockDB is for high number of writes (which is not the case here).
+PostgreSQL is MVCC: readers never block writers and writers never block readers,
+and every statement sees a snapshot of the database taken when it starts.
+There is no storage engine to choose, unlike MariaDB,
+so the relevant choice is the isolation level of the transactions.
 
-InnoDB is a good choice here: it's ACID,
-it supports partitioning and media repartition and
-it's the most widely used engine (conservative choice).
+PostgreSQL's default is `READ COMMITTED`. Each statement takes a new snapshot,
+so two statements in the same transaction can see different states of the database
+(see [PostgreSQL transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html)).
+
+Most of the time this is fine, because a single statement is enough
+to answer a request (see [Find a product revision](#find-a-product-revision--iterate-on-revisions)).
+But some operations must be coherent across several statements:
+reading both `product` and `product_revision`,
+reading a revision and its `change` row,
+or checking the current `rev` before inserting the next one.
+For these, use **repeatable reads** — that is,
+`REPEATABLE READ`, which runs the whole transaction on one snapshot
+(see [Inserting a product revision](#inserting-a-product-revision)):
+
+```sql
+SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+```
+
+Compared with `READ COMMITTED`,
+`REPEATABLE READ` guarantees that all statements in the transaction
+see the same version of the data, which removes the possibility of
+a revision being seen in both tables or in neither.
+It does not prevent write conflicts: two transactions trying to insert
+the same next `rev` for the same product can both succeed under
+`REPEATABLE READ` unless the row is locked,
+so write paths must still use `SELECT … FOR UPDATE` on the `product` row.
+And when such a conflict is detected,
+`REPEATABLE READ` (or `SERIALIZABLE`, its stricter variant)
+raises a **serialization failure** that the service must handle by retrying
+the transaction — this must be accounted for in the write paths,
+and is the main reason not to use `SERIALIZABLE` everywhere.
+
+`SERIALIZABLE` is not used for now:
+it provides stronger guarantees but fails more transactions,
+and the explicit `FOR UPDATE` lock already covers the revision numbering invariant.
+
+The code should provide helpers to have the right transaction level.
 
 ### Partial replication
 
-MariaDB offers a way to replicate only chosen table to another instance.
+It seems tempting to have a read-only PostgreSQL instance
+that only replicates the `product` table,
+to serve cheap latest-revision lookups without paying for the history.
 
-It seems tempting to have read only MariaDB
-that only replicate the `product` table.
+PostgreSQL can restrict a replication publication to chosen tables:
 
-But beware that there are some drawbacks:
-* consistency is not ensured
-  because statements with multiples tables
-  are not necessarily replicated, so there can be a drift, it's brittle.
-  In particular in our case, most updates
-  will use `product`, `product_revision` and `change` at the same time
-* the target instance still receive the whole replication stream,
-  and filtering happens at this end of the network,
-  so it does not save network bandwidth.
+```sql
+CREATE PUBLICATION latest_products FOR TABLE product;
+```
 
+(see [PostgreSQL logical replication](https://www.postgresql.org/docs/current/logical-replication.html)).
+But beware of the drawbacks:
+
+* consistency is not ensured.
+  Logical replication applies changes table by table,
+  so on the subscriber a transaction touching `product`, `product_revision` and `change`
+  becomes three independent changes that can be applied at different times
+  and in an interleaved order with other transactions.
+
+  A reader on the subscriber can therefore see a half-applied update:
+  in our case, a next `rev` in `product` while the previous revision
+  is not yet in `product_revision`, which breaks the
+  [revision consistency](#revision-consistency) invariant.
+  So this instance can only serve reads that tolerate drift,
+  not queries used to check invariants or to write.
+
+  Note that normally the atomicity of revision write should not enable this.
+
+* the target instance still receives the whole replication stream
+  unless the filtering also happens at the publisher.
+  Filtering on the subscriber only (by ignoring other tables) does not save network bandwidth,
+  and filtering at the publisher (`FOR TABLE product`)
+  means the stream carries only that table, but the subscriber
+  then cannot rebuild anything else from the stream.
+
+* a table-filtered publication cannot use `TRUNCATE` or row-level filters
+  to repair drift, and resynchronising one table requires a full copy
+  (initial table sync), which is expensive for `product` at our scale.
+
+Partial replication could be tested
+during a reasonable amount of time (say 1 month)
+while measuring the drift at regular intervals
+(comparing id and rev could be enough).
+Based on that it could be decided to use it
+for fast read of current product version.
+
+`changes` could also be considered as part of a partial replication
+(depending on the target usage).
+
+This is left out of scope at the moment.
