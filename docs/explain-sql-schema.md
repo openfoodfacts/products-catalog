@@ -19,12 +19,11 @@ keyed by `(code, rev)`.
 Having latest revisions in `product` is sensible because
 most of the requests we expect will be to query latest revision.
 
-**QUESTION:** should latest revision in `product`
-and also in `product_revision` at the cost of an overhead ?
-This would simplify request on full history at the cost of a bigger database
-(mean revision number in database seems to be around 10, so it's about 10% increase).
-**Note:** the rest of this document currently assuming
-we only have current version in `product`
+We considered also storing the latest revision in `product_revision`
+to simplify full-history requests,
+but kept the latest revision only in `product`
+to keep a small table for the hot path and for partial replication.
+See [the decision record on latest revision storage](./decisions/latest-revision-storage.md).
 
 
 ### The product table fields
