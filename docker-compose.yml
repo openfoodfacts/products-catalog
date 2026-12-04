@@ -1,0 +1,7 @@
+services:
+  products-catalog:
+    image: python:3.14-slim
+    command: ["sleep", "infinity"]
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ${PRODUCTS_DIR:-./data/products}:/mnt/products

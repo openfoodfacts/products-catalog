@@ -1,0 +1,3 @@
+This directory is used to store product data. It will be maintained until Product Opener and other services have been updated to always obtain product information from the Product Catalog service, via its APIs.
+
+You can use your own directory by overriding the `PRODUCTS_DIR` variable in `.envrc`, but make sure you create the directory before starting containers as otherwise docker compose will create the folder with root ownership. Also ensure that the path to this folder is updated in Product Opener, which defaults to `$DEPS_DIR/products-catalog/data/products`
