@@ -363,6 +363,9 @@ This should instead be provided by product Catalog
 - [`Missions.pm:233`](https://github.com/openfoodfacts/openfoodfacts-server/blob/a4b52231eb6c221c7c5fa279e3232b5c233fd7f2/lib/ProductOpener/Missions.pm#L233).
 - `scripts/update_all_products_from_dir_in_mongodb.pl`
 
+### Other references to the products folder
+
+The `remove_all_products` script used in tests manually clears the products folder.
 
 ### Other usages of store / retrieve (sto files)
 
